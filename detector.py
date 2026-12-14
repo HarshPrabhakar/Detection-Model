@@ -1,18 +1,27 @@
 """Single-object dataset training and multi-box inference with a YOLOv2-style head."""
 import argparse
+import importlib
 import random
+import sys
 import warnings
 from pathlib import Path
 
 import cv2
 import torch
-from mcos_decoder import load_groundtruth
 from torch import nn
 from torch.nn import functional as F
 from torchvision.models import mobilenet_v2
-from torchvision.ops import batched_nms, box_convert, box_iou
+from torchvision.ops import batched_nms, box_convert, nms
 
 ROOT = Path(__file__).resolve().parent
+# Allow sibling modules to be imported when running this script outside the project directory.
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from metrics import THRESHOLDS, accumulate, counts, macro_f1, report, threshold_tables
+from infrared import render_ir
+from overlay import draw
+
+load_groundtruth = importlib.import_module("mcos_decoder").load_groundtruth
 RUN = ROOT / "runs"
 CLASSES = ("AIRPLANE", "BIRD", "DRONE", "HELICOPTER")
 SIZES = {"IR": 256, "V": 416}
@@ -43,6 +52,7 @@ class Detector(nn.Module):
 
 
 def transform(frame, size):
+    frame = render_ir(frame)
     rgb = cv2.resize(frame, (size, size))[:, :, ::-1].copy()
     x = torch.from_numpy(rgb).permute(2,0,1).float()/255
     return (x - torch.tensor([.485,.456,.406])[:,None,None])/torch.tensor([.229,.224,.225])[:,None,None]
@@ -83,6 +93,11 @@ def samples(sensor, limit, stride, validation=False):
                         if target[2:4].min() <= 0:
                             raise ValueError((path,i,box))
                         target[4] = cls
+                    # Alternate orientations within each training clip.
+                    if not validation and (i // stride) % 2:
+                        frame = cv2.flip(frame, 1)
+                        if box is not None:
+                            target[0] = 1 - target[0]
                     yield transform(frame,SIZES[sensor]), target
             finally:
                 cap.release()
@@ -105,12 +120,12 @@ def loss(pred, targets):
         p = pred[idx]
         extra = 5*(F.mse_loss(p[:,:2].sigmoid(),xy.frac()) +
                    F.smooth_l1_loss(p[:,2:4],(wh/anchors[a]).log()))
-        extra += F.cross_entropy(p[:,5:],targets[valid,4].long())
+        extra += F.cross_entropy(p[:,5:],targets[valid,4].long(), label_smoothing=.04)
     conf = F.binary_cross_entropy_with_logits(pred[...,4],obj,reduction="none")
     return extra + (conf*torch.where(obj.bool(),2.,.1)).sum()/len(pred)
 
 
-def decode(p, threshold):
+def decode(p, threshold, *, legacy=False):
     n = p.size(1)
     grid = torch.arange(n,device=p.device)
     xy = (torch.stack(torch.meshgrid(grid,grid,indexing="xy"),-1)+p[...,:2].sigmoid())/n
@@ -120,37 +135,53 @@ def decode(p, threshold):
     mask = scores >= threshold
     boxes = box_convert(torch.cat((xy,wh),-1)[mask],"cxcywh","xyxy").clamp(0,1)
     scores,cls = scores[mask],cls[mask]
-    keep = batched_nms(boxes,scores,cls,.45)
+    keep = batched_nms(boxes,scores,cls,.45) if legacy else nms(boxes,scores,.3)
     return boxes[keep],scores[keep],cls[keep]
 
 
-@torch.no_grad()
+@torch.inference_mode()
 def evaluate(model, sensor, threshold):
-    tp = fp = fn = 0
-    for image,target in samples(sensor,None,60,True):
-        p = model(image[None].to(next(model.parameters()).device))[0]
-        boxes,_,cls = decode(p,threshold)
-        drones = boxes[cls == CLASSES.index("DRONE")]
-        positive = int(target[4]) == CLASSES.index("DRONE")
-        truth = box_convert(target[None,:4],"cxcywh","xyxy")
-        match = int(positive and (box_iou(drones.cpu(),truth) >= .5).any().item())
-        tp += match
-        fp += len(drones)-match
-        fn += int(positive)-match
-    print(f"{sensor} TP={tp} FP={fp} FN={fn} precision={tp/max(1,tp+fp):.3f} recall={tp/max(1,tp+fn):.3f}")
+    from itertools import batched
+    total = torch.zeros(len(CLASSES), 3, dtype=torch.long)
+    device = next(model.parameters()).device
+    for batch in batched(samples(sensor,None,60,True), 8):
+        images, targets = map(torch.stack, zip(*batch))
+        for pred, target in zip(model(images.to(device)), targets):
+            total += counts(decode(pred, threshold), target, CLASSES)
+    print(sensor, threshold, "TP FP FN")
+    report(total, CLASSES)
 
 
-@torch.no_grad()
-def detect(model, frame, sensor, threshold):
-    x = transform(frame,SIZES[sensor]).to(next(model.parameters()).device)
-    p = model(x[None])[0]
-    boxes,scores,cls = decode(p,threshold)
-    h,w = frame.shape[:2]
-    for i in range(len(scores)):
-        x1,y1,x2,y2 = (boxes[i].cpu()*torch.tensor([w,h,w,h])).int().tolist()
-        cv2.rectangle(frame,(x1,y1),(x2,y2),(0,255,0),2)
-        cv2.putText(frame,f"{CLASSES[cls[i]]} {scores[i]:.2f}",(x1,max(16,y1-4)),
-                    cv2.FONT_HERSHEY_SIMPLEX,.5,(0,255,0),1)
+def inference_model(checkpoint, device):
+    """Fuse adjacent Conv/BN pairs only after loading trained running statistics."""
+    model = Detector().eval()
+    model.load_state_dict(checkpoint["state"])
+    for block in list(model.modules()):
+        if isinstance(block, nn.Sequential):
+            for i in range(len(block)-1):
+                if isinstance(block[i], nn.Conv2d) and isinstance(block[i+1], nn.BatchNorm2d):
+                    block[i] = nn.utils.fuse_conv_bn_eval(block[i], block[i+1])
+                    block[i+1] = nn.Identity()
+    return model.to(device=device, memory_format=torch.channels_last)
+
+
+@torch.inference_mode()
+def predictions(model, frame, sensor, threshold):
+    x = transform(frame, SIZES[sensor])[None].to(
+        device=next(model.parameters()).device, memory_format=torch.channels_last)
+    boxes, conf, cls = decode(model(x)[0], threshold)
+    h, w = frame.shape[:2]
+    pixels = (boxes.cpu() * torch.tensor([w,h,w,h])).int().tolist()
+    return [dict(xyxy=box, score=score, label=CLASSES[c])
+            for box, score, c in zip(pixels, conf.tolist(), cls.tolist())]
+
+
+def detect(model, frame, sensor, threshold, tracker=None, index=0):
+    frame = render_ir(frame)
+    items = predictions(model, frame, sensor, threshold)
+    if tracker is not None:
+        tracker.annotate(index, items)
+    draw(frame, items)
     return frame
 
 
@@ -161,26 +192,28 @@ def train(args, device):
     optimizer = torch.optim.AdamW(model.head.parameters(),lr=.001)
     def encode(validation):
         # Frozen features fit in memory for sparse sampling on CPU.
-        data = samples(args.sensor,args.limit,args.stride,validation)
+        data = samples(args.sensor,args.limit,60 if validation else args.stride,validation)
         for batch in batched(data,8):
             images,targets = (torch.stack(t) for t in zip(*batch))
-            features = model.encoder(images.to(device)).cpu()
+            features = model.encoder(images.to(device)).half().cpu()
             yield from zip(features,targets)
 
     training = list(encode(False))
     validation = list(encode(True))
     if not training or not validation:
         raise ValueError("No usable clips in a split. Increase --limit.")
-    best = float("inf")
+    best = -1
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, args.epochs, eta_min=.0001)
     for epoch in range(args.epochs):
+        totals = threshold_tables(CLASSES)
         random.shuffle(training)
         for train_mode, data in [(True,training),(False,validation)]:
             model.head.train(train_mode)
             total = 0
             with torch.set_grad_enabled(train_mode):
-                for batch in batched(data,8):
+                for batch in batched(data,16):
                     features,targets = (torch.stack(t).to(device) for t in zip(*batch))
-                    pred = model.predict_features(features)
+                    pred = model.predict_features(features.float())
                     value = loss(pred,targets)
                     if not value.isfinite():
                         raise ValueError("Nonfinite loss")
@@ -188,20 +221,29 @@ def train(args, device):
                         optimizer.zero_grad()
                         value.backward()
                         optimizer.step()
+                    else:
+                        for raw, target in zip(pred.cpu(), targets.cpu()):
+                            accumulate(totals, decode(raw, min(THRESHOLDS)), target, CLASSES)
                     total += value.item()*len(batch)
             avg = total/len(data)
             print(epoch+1,"train" if train_mode else "validation",len(data),
                   f"loss {avg:.4f}",flush=True)
-        if avg < best:
-            best = avg
-            torch.save(dict(sensor=args.sensor,state=model.state_dict()),args.weights)
+        scheduler.step()
+        for threshold, table in totals.items():
+            macro = macro_f1(table)
+            if macro > best:
+                best = macro
+                print("Best macro F1", round(best,4), "threshold", threshold)
+                report(table, CLASSES)
+                torch.save(dict(sensor=args.sensor, state=model.state_dict(),
+                                threshold=threshold, epoch=epoch+1), args.weights)
 
 
 def predict(args, device):
     checkpoint = torch.load(args.weights,map_location="cpu",weights_only=True)
-    model = Detector()
-    model.load_state_dict(checkpoint["state"])
-    model.to(device).eval()
+    model = inference_model(checkpoint, device)
+    if args.threshold is None:
+        args.threshold = checkpoint.get("threshold", .3)
     if args.action == "evaluate":
         return evaluate(model,checkpoint["sensor"],args.threshold)
     show = args.show or args.output is None
@@ -212,6 +254,8 @@ def predict(args, device):
         pygame.display.init()
         clock = pygame.time.Clock()
         screen = None
+    from tracking import ReviewIDs
+    tracker = ReviewIDs()
     cap = cv2.VideoCapture(str(args.video))
     fps = cap.get(cv2.CAP_PROP_FPS)
     if not 0 < fps < 1000:
@@ -228,7 +272,7 @@ def predict(args, device):
                                          fps,frame.shape[1::-1])
                 if not writer.isOpened():
                     raise OSError(args.output)
-            frame = detect(model,frame,checkpoint["sensor"],args.threshold)
+            frame = detect(model,frame,checkpoint["sensor"],args.threshold,tracker,count)
             count += 1
             if writer is not None:
                 writer.write(frame)
@@ -272,15 +316,15 @@ if __name__ == "__main__":
     training = commands.add_parser("train")
     training.add_argument("sensor",choices=SIZES)
     training.add_argument("--epochs",type=int,default=10)
-    training.add_argument("--stride",type=int,default=60)
+    training.add_argument("--stride",type=int,default=30)
     training.add_argument("--limit",type=int,help="clips per class")
     prediction = commands.add_parser("predict")
     prediction.add_argument("video",type=Path)
     prediction.add_argument("--output",type=Path,help="Save annotated video")
     prediction.add_argument("--show",action="store_true",help="Preview while saving (automatic without --output)")
-    prediction.add_argument("--threshold",type=float,default=.3)
+    prediction.add_argument("--threshold",type=float)
     evaluation = commands.add_parser("evaluate")
-    evaluation.add_argument("--threshold",type=float,default=.3)
+    evaluation.add_argument("--threshold",type=float)
     for command in (training,prediction,evaluation):
         command.add_argument("--weights",type=Path,required=True)
     args = parser.parse_args()
