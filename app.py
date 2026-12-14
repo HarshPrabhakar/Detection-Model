@@ -339,7 +339,7 @@ class Console(QMainWindow):
                             x, y, right, bottom = rows[0]['box']
                             details.extend(['', f'Position   {x}, {y} px',
                                             f'Size   {right-x} × {bottom-y} px'])
-                        self.result.setText('\n'.join(details[:7]) or 'No predictions ≥ 30%')
+                        self.result.setText('\n'.join(details[:7]) or f'No predictions ≥ {self.model.threshold:.0%}')
                     elapsed = (time.monotonic()-self.began)*1000
                     noun = 'prediction' if len(rows) == 1 else 'predictions'
                     self.analysis_info.setText(f'Frame {index}  ·  {len(rows)} {noun}  ·  {elapsed:.0f} ms')
@@ -348,7 +348,7 @@ class Console(QMainWindow):
                     if self.writer and self.annotated.isChecked() and seq > self.record_after:
                         self.writer.submit(image)
                 if self.model:
-                    self.model_info.setText(f'{self.model.sensor}  ·  {self.model.device.upper()}')
+                    self.model_info.setText(f'{self.model.sensor}  ·  {self.model.device.upper()}  ·  ≥{self.model.threshold:.0%}')
             except Exception as exc:
                 self.model = None
                 self.model_info.setText('Preview only · '+str(exc)[:90])
