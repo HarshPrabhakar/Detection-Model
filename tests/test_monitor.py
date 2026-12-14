@@ -146,6 +146,7 @@ class MonitorTests(unittest.TestCase):
         window = Console(self.cfg)
         window.show()
         class Fixture:
+            threshold = .3
             sensor, device = 'V', 'cpu'
             def process(self, packet, live, ids):
                 seq, stamp, index, image = packet
