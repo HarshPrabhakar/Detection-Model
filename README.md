@@ -11,57 +11,50 @@
 
 A Linux desktop app for reviewing **visible and infrared video** of drones, birds, airplanes and helicopters. Open a recording to follow objects across frames, inspect scores and export detections. Connect a USB camera or capture card for a live preview. Processing runs locally with PyTorch, OpenCV and Qt.
 
-![Aerial Monitor reviewing a visible video with drone track 1, its box and score, playback controls and model panel](docs/images/V-review.png)
-
-*Visible video, frame 35 of `V_DRONE_021.mp4`. The model reports a drone at 88.7% confidence. The tracker assigned ID 1.*
-
-[Quick start](#quick-start) · [Installation](#installation) · [Desktop controls](#desktop-controls) · [Tracking](#tracking) · [Video export](#video-export) · [Architecture](#architecture) · [Validation](#validation) · [Training](#training) · [Troubleshooting](#troubleshooting)
-
 ## Quick start
 
-Run commands from the **Detection-Model** directory. If you already have `.venv/`, `runs/V.pt` and `runs/IR.pt`, launch the desktop with a sample clip.
+Use a Linux desktop with an NVIDIA GPU and a driver compatible with CUDA 13.2. You’ll also need Git and Python 3.14 with `venv` support available as `python3`. Both trained models and sample videos are included.
+
+**1. Clone the repository.** If you already have a copy, open a terminal in the project folder and skip to step 2.
+
+```bash
+git clone --depth 1 https://github.com/saubhagya7dev/Detection-Model.git
+cd Detection-Model
+```
+
+**2. Create the virtual environment and install dependencies.** On a fresh clone, run all three commands below. `./setup.sh` automatically creates `.venv` in the project folder and installs PyTorch with CUDA 13.2 support and the other dependencies. The next two commands put the models where the app expects them.
+
+```bash
+./setup.sh
+mkdir -p runs
+cp -n models/V.pt models/IR.pt runs/
+```
+
+**3. Launch the app with a sample video.** Run this from the project folder each time you want to start the app. It uses the virtual environment directly, so you don’t need to activate it, even in a new terminal.
 
 ```bash
 .venv/bin/python app.py --source Data/Video_V/V_DRONE_021.mp4
 ```
 
-Choose **Open file** to switch clips. To start with infrared footage, run the following command instead.
+When the video opens, check that the model panel shows **V** and **CUDA**. Click **Open file** and choose `Data/Video_IR/IR_HELICOPTER_021.mp4` to try infrared. The panel should switch to **IR**.
 
-```bash
-.venv/bin/python app.py --source Data/Video_IR/IR_HELICOPTER_021.mp4
-```
+To start with your own video, run `.venv/bin/python app.py` and click **Open file**.
 
-| Video | Automatic selection by filename | Local weights | Input size | Selected score threshold |
-|---|---|---|---|---|
-| Visible | All other names | `runs/V.pt` | 416 × 416 | 0.30 |
-| Infrared | Starts with `IR_` or `Demo_IR_`, ignoring case | `runs/IR.pt` | 256 × 256 | 0.45 |
+[Quick start](#quick-start) · [Setup options](#setup-options) · [Desktop controls](#desktop-controls) · [Tracking](#tracking) · [Video export](#video-export) · [Architecture](#architecture) · [Validation](#validation) · [Training](#training) · [Troubleshooting](#troubleshooting)
 
-**Check the model panel before reviewing a new file.** The app selects the model by filename. For a thermal file named `night.mp4`, use **Load .pt** to select `runs/IR.pt`. Manual selection, a configured checkpoint or `--weights` overrides automatic switching. Restart without an override to restore it. For clean inputs, use the videos in `Data/`. The demo files at the repository root may already contain labels.
+## Setup options
+
+- **Model selection** — The app uses `runs/IR.pt` for filenames starting with `IR_` or `Demo_IR_` (case-insensitive) and `runs/V.pt` for other recordings. For a thermal file named `night.mp4`, click **Load .pt** and choose `runs/IR.pt`. Restart without a manual or configured override to resume automatic selection.
+- **Existing models** — The copy command preserves any models already in `runs/`. Git tracks the originals in `models/` and ignores `runs/`.
+- **Display** — On Ubuntu with X11, install `libxcb-cursor0` if the Qt xcb plugin fails to load. The optional `v4l-utils` package provides detailed camera modes.
+
+![Aerial Monitor reviewing a visible video with drone track 1, its box and score, playback controls and model panel](docs/images/V-review.png)
+
+*Visible video, frame 35 of `V_DRONE_021.mp4`. The model reports a drone at 88.7% confidence. The tracker assigned ID 1.*
 
 ![Infrared helicopter detection in the desktop app with a 45 percent score threshold and a 20 by 15 pixel box](docs/images/IR-review.png)
 
 *Infrared video, frame 35 of `IR_HELICOPTER_021.mp4`. The original frame is 320 × 256. The side panel reports box dimensions in source pixels even when the preview is enlarged.*
-
-## Installation
-
-The prepared environment uses Python 3.14 on Linux. On a fresh checkout, create a virtual environment. These commands install the CPU build of PyTorch.
-
-```bash
-python3.14 -m venv .venv
-.venv/bin/python -m pip install torch==2.15.0 torchvision==0.29.2 --index-url https://download.pytorch.org/whl/cpu
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python -m pip check
-```
-
-For NVIDIA acceleration, use a compatible CUDA-enabled PyTorch build in place of the CPU install. Check what this environment can use with `.venv/bin/python -c "import torch; print(torch.cuda.is_available())"`. The desktop defaults to `auto` and can fall back to CPU.
-
-**Model files are local.** Git ignores `runs/`, `.venv/` and `recordings/`. Copy trusted checkpoints into `runs/` or follow [Training](#training) to build them. You can verify playback before installing weights.
-
-```bash
-.venv/bin/python app.py --preview-only --source Data/Video_V/V_DRONE_021.mp4
-```
-
-Qt needs a working display backend. Native Wayland has been tested. On Ubuntu with X11, install `libxcb-cursor0` if the Qt xcb plugin fails to load. The optional `v4l-utils` package provides detailed device modes.
 
 ## Desktop controls
 
@@ -289,7 +282,7 @@ mkdir -p runs/candidate
 .venv/bin/python detector.py evaluate --weights runs/candidate/IR.pt
 ```
 
-Use **Load .pt** to review each candidate. On a fresh installation, place the chosen files at `runs/V.pt` and `runs/IR.pt` for automatic selection.
+Use **Load .pt** to review each candidate. To make a candidate the default, back up the corresponding file in `runs/` and replace it with the candidate.
 
 - **Sampling.** A smaller `--stride` selects more training frames and increases memory use. Validation stays at every 60th frame. Use `--limit` for a small trial with a cap on clips per class in each split.
 - **Optimization.** The frozen encoder's features are cached in RAM at half precision. AdamW updates the detection head with a cosine learning rate schedule. Training combines box regression, objectness and class loss with label smoothing.
