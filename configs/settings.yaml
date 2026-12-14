@@ -1,0 +1,11 @@
+source: ""
+width: 0
+height: 0
+fps: 0
+checkpoint: ""
+device: auto
+overlays: true
+fullscreen: false
+recordings: recordings
+log_level: INFO
+retry_seconds: 2
