@@ -63,6 +63,17 @@ def gpu_usage():
         return '—'
 
 
+def video_weights(path):
+    path = Path(path)
+    infrared = (path.stem.upper().startswith(('IR_', 'DEMO_IR_'))
+                or path.parent.name.upper() == 'VIDEO_IR')
+    name = 'IR.pt' if infrared else 'V.pt'
+    for folder in (ROOT / 'runs/video', ROOT / 'runs'):
+        if (folder / name).is_file():
+            return folder / name
+    return ROOT / 'models' / name
+
+
 class Console(QMainWindow):
     def __init__(self,cfg):
         super().__init__()
@@ -243,10 +254,8 @@ class Console(QMainWindow):
         self.review_ids = ReviewIDs()
         self.last_mode = None
         if self.auto_weights and not self.source.live:
-            sensor = 'IR' if Path(path).stem.upper().startswith(('IR_', 'DEMO_IR_')) else 'V'
-            weights = ROOT / 'runs' / (sensor + '.pt')
-            if not self.model or self.model.sensor != sensor:
-                self.load(weights, automatic=True)
+            # Reopen even for the same sensor so newly trained weights take effect.
+            self.load(video_weights(path), automatic=True)
         self.resume_source = None
         if not self.source.live and self.job and self.loading:
             self.source.paused.set()
@@ -346,7 +355,13 @@ class Console(QMainWindow):
                     if self.writer and self.annotated.isChecked() and seq > self.record_after:
                         self.writer.submit(image)
                 if self.model:
-                    self.model_info.setText(f'{self.model.sensor}  ·  {self.model.device.upper()}  ·  ≥{self.model.threshold:.0%}')
+                    info = f'{self.model.sensor}  ·  {self.model.device.upper()}  ·  ≥{self.model.threshold:.0%}'
+                    if isinstance(self.model, Analysis):
+                        path = self.model.path
+                        info += '\n' + str(path.relative_to(ROOT) if path.is_relative_to(ROOT) else path.name)
+                        if self.model.epoch is not None:
+                            info += f'  ·  Epoch {self.model.epoch}'
+                    self.model_info.setText(info)
             except Exception as exc:
                 self.model = None
                 self.model_info.setText('Preview only · '+str(exc)[:90])

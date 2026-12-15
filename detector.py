@@ -103,7 +103,8 @@ def samples(sensor, limit, stride, validation=False):
                 cap.release()
 
 
-def loss(pred, targets):
+def loss(pred, targets, image_indices=None):
+    """By default each image has one target. Packed boxes supply their image indices."""
     n = pred.size(2)
     anchors = ANCHORS.to(pred)
     valid = targets[:,2] > 0
@@ -115,7 +116,8 @@ def loss(pred, targets):
         inter = torch.minimum(wh[:,None],anchors).prod(-1)
         a = (inter/(wh.prod(-1,keepdim=True)+anchors.prod(-1)-inter)).argmax(1)
         x,y = xy.long().T
-        idx = (valid.nonzero().flatten(),a,y,x)
+        batch = valid.nonzero().flatten() if image_indices is None else image_indices[valid]
+        idx = (batch,a,y,x)
         obj[idx] = 1
         p = pred[idx]
         extra = 5*(F.mse_loss(p[:,:2].sigmoid(),xy.frac()) +
@@ -185,12 +187,16 @@ def detect(model, frame, sensor, threshold, tracker=None, index=0):
     return frame
 
 
-def train(args, device):
+def train(args, device, *, model=None, lr=.001):
     from itertools import batched
-    model = Detector(pretrained=True).to(device)
+    from training_display import Progress, log
+    if model is None:
+        model = Detector(pretrained=True)
+    model.to(device)
     model.encoder.eval()
-    optimizer = torch.optim.AdamW(model.head.parameters(),lr=.001)
+    optimizer = torch.optim.AdamW(model.head.parameters(),lr=lr)
     def encode(validation):
+        log("Caching validation features" if validation else "Caching training features")
         # Frozen features fit in memory for sparse sampling on CPU.
         data = samples(args.sensor,args.limit,60 if validation else args.stride,validation)
         for batch in batched(data,8):
@@ -203,13 +209,16 @@ def train(args, device):
     if not training or not validation:
         raise ValueError("No usable clips in a split. Increase --limit.")
     best = -1
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, args.epochs, eta_min=.0001)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, args.epochs, eta_min=lr/10)
     for epoch in range(args.epochs):
+        log(f"{args.sensor}  |  Epoch {epoch+1:02}/{args.epochs:02}", "1;36")
         totals = threshold_tables(CLASSES)
         random.shuffle(training)
         for train_mode, data in [(True,training),(False,validation)]:
             model.head.train(train_mode)
             total = 0
+            done = 0
+            progress = Progress("Train" if train_mode else "Validate", len(data))
             with torch.set_grad_enabled(train_mode):
                 for batch in batched(data,16):
                     features,targets = (torch.stack(t).to(device) for t in zip(*batch))
@@ -225,18 +234,21 @@ def train(args, device):
                         for raw, target in zip(pred.cpu(), targets.cpu()):
                             accumulate(totals, decode(raw, min(THRESHOLDS)), target, CLASSES)
                     total += value.item()*len(batch)
-            avg = total/len(data)
-            print(epoch+1,"train" if train_mode else "validation",len(data),
-                  f"loss {avg:.4f}",flush=True)
+                    done += len(batch)
+                    progress.update(done, total/done)
         scheduler.step()
-        for threshold, table in totals.items():
-            macro = macro_f1(table)
-            if macro > best:
-                best = macro
-                print("Best macro F1", round(best,4), "threshold", threshold)
-                report(table, CLASSES)
+        threshold, table = max(totals.items(), key=lambda item: macro_f1(item[1]))
+        macro = macro_f1(table)
+        log(f"Validation macro F1 {macro:.2%}  |  Threshold {threshold:.2f}")
+        if macro > best:
+            best = macro
+            report(table, CLASSES)
+            temp = args.weights.with_name(args.weights.name + ".tmp")
+            with temp.open("xb") as stream:
                 torch.save(dict(sensor=args.sensor, state=model.state_dict(),
-                                threshold=threshold, epoch=epoch+1), args.weights)
+                                threshold=threshold, epoch=epoch+1), stream)
+            temp.replace(args.weights)
+            log(f"Saved best model  {args.weights}", "1;32")
 
 
 def predict(args, device):

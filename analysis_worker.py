@@ -15,6 +15,8 @@ class Analysis:
         torch.set_num_threads(4)
         self.device = 'cuda' if device != 'cpu' and torch.cuda.is_available() else 'cpu'
         checkpoint = torch.load(path, map_location='cpu', weights_only=True)
+        self.path = Path(path)
+        self.epoch = checkpoint.get("epoch")
         self.sensor = checkpoint['sensor']
         if self.sensor not in SIZES:
             raise ValueError("Unknown sensor")
