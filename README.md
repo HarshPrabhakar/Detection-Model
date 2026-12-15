@@ -62,7 +62,7 @@ To start with your own video, run `.venv/bin/python app.py` and click **Open fil
 |---|---|
 | Start without a file | Run `.venv/bin/python app.py`. The `live.py` launcher accepts the same options. |
 | Inspect a frame | Pause and use **−1** or **+1**. Dragging the timeline pauses playback. **Play** at the end restarts the file. |
-| Compare with the source | Toggle **Show model predictions**. File review draws boxes on the main image. Live mode keeps the main preview raw and shows analysis separately. |
+| Compare with the source | Toggle **Show model predictions**. Both files and live cameras show boxes on the main image. Turn predictions off for the raw feed. |
 | Load a model | Select **Load .pt** and choose a trusted checkpoint. The model panel shows sensor, compute device and minimum score. |
 | Review detections | **History** shows up to 500 recently analyzed file frames. **Export JSON** saves that history. Changing the source or model clears it. |
 | Save video | Choose raw or **Record analyzed frames only** before clicking **Record**. Stop recording to finalize the MP4. |
@@ -175,8 +175,8 @@ flowchart LR
     G --> H[Visible or infrared model]
     H --> I[Filter scores and overlaps]
     I -->|File| J[Track IDs]
-    I -->|Live| K[Separate analysis preview]
-    J --> L[Annotated file view]
+    I -->|Live| L[Annotated main view]
+    J --> L
     J --> M[History and JSON]
     L --> N[Optional analyzed MP4]
     K --> N

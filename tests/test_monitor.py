@@ -182,3 +182,28 @@ class MonitorTests(unittest.TestCase):
         finally:
             window.close()
             app.processEvents()
+
+    def test_live_main_view_and_raw_toggle(self):
+        app = QApplication.instance() or QApplication([])
+        window = Console(self.cfg)
+        window.show()
+        source = Source('/dev/video999', self.cfg)
+        model = MagicMock(sensor='V', device='cpu', threshold=.3)
+        model.process.return_value = (1, time.monotonic(), 0, np.full_like(self.frame, 77),
+                                      [{'score':.875, 'box':[2,3,20,30], 'class':'DRONE'}])
+        try:
+            window.model = model
+            with patch.object(Source, 'start'):
+                window.start(source.path)
+            source = window.source
+            source.latest = (1, time.monotonic(), 0, self.frame)
+            self.wait_for(lambda: window.rendered is not None)
+            self.assertIn('DRONE', window.result.text())
+            self.assertEqual(window.view.pixmap().toImage().pixelColor(5,5).red(), 77)
+            window.overlay.setChecked(False)
+            self.wait_for(lambda: window.rendered is None)
+            self.assertEqual(window.view.pixmap().toImage().pixelColor(5,5).red(), 0)
+        finally:
+            window.source = None
+            window.close()
+            app.processEvents()

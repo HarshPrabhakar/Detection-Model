@@ -330,16 +330,14 @@ class Console(QMainWindow):
                     self.model = value
                 elif s and s is self.owner and packet and self.overlay.isChecked():
                     seq,stamp,index,image,rows = value
-                    if s.live:
-                        display(self.result,image)
-                    else:
-                        self.rendered = (seq, stamp, index, image)
-                        details = [f"#{r['id']}   {r['class']}   {r['score']:.1%}" for r in rows]
-                        if len(rows) == 1:
-                            x, y, right, bottom = rows[0]['box']
-                            details.extend(['', f'Position   {x}, {y} px',
-                                            f'Size   {right-x} × {bottom-y} px'])
-                        self.result.setText('\n'.join(details[:7]) or f'No predictions ≥ {self.model.threshold:.0%}')
+                    self.rendered = (seq, stamp, index, image)
+                    details = [('' if s.live else f"#{r['id']}   ") +
+                               f"{r['class']}   {r['score']:.1%}" for r in rows]
+                    if len(rows) == 1:
+                        x, y, right, bottom = rows[0]['box']
+                        details.extend(['', f'Position   {x}, {y} px',
+                                        f'Size   {right-x} × {bottom-y} px'])
+                    self.result.setText('\n'.join(details[:7]) or f'No predictions ≥ {self.model.threshold:.0%}')
                     elapsed = (time.monotonic()-self.began)*1000
                     noun = 'prediction' if len(rows) == 1 else 'predictions'
                     self.analysis_info.setText(f'Frame {index}  ·  {len(rows)} {noun}  ·  {elapsed:.0f} ms')
@@ -430,19 +428,22 @@ class Console(QMainWindow):
         self.pause.setEnabled(bool(s and not s.live))
         self.analyze(s,packet)
         if s:
-            annotated = not s.live and self.model is not None and self.overlay.isChecked()
+            annotated = self.model is not None and self.overlay.isChecked()
             if self.last_mode != annotated:
                 self.last_mode = annotated
                 self.last = 0
                 if not annotated:
                     self.rendered = None
+            if s.live and not packet:
+                self.rendered = None
+                self.last = 0
             if annotated and packet:
                 packet = self.rendered
             self.status.setText('Signal stalled' if stale else s.status[:70])
             self.pause.setText('Play' if s.paused.is_set() else 'Pause')
             if not packet:
                 self.view.setText('Loading model…' if s is self.resume_source else ('Analyzing video…' if annotated else 'Waiting for video'))
-                self.result.setText('Waiting for analysis' if not s.live else 'No signal')
+                self.result.setText('No signal' if s.live and (stale or not s.latest) else 'Waiting for analysis')
                 self.analysis_info.setText('No predictions')
                 self.stats.setText('Waiting for frames')
                 self.mode.setText('No input')
