@@ -11,7 +11,7 @@ import numpy as np
 import torch
 
 from analysis_worker import Analysis, ReviewIDs
-from app import Console, QApplication
+from app import Console, QApplication, video_weights
 from capture import ROOT, Recorder, Source, settings
 from detector import Detector
 
@@ -98,6 +98,22 @@ class MonitorTests(unittest.TestCase):
         model = Analysis(path,'cpu')
         result = model.process((1,0,0,self.frame),False)
         self.assertEqual(result[3].shape,self.frame.shape)
+
+    def test_video_checkpoint_priority(self):
+        with patch('app.ROOT', self.directory):
+            for sensor, path in [('V', 'other.mp4'), ('IR', 'Video_IR/night.mp4'),
+                                 ('IR', 'demo_ir_clip.mp4'), ('IR', 'IR_clip.mp4')]:
+                name = sensor + '.pt'
+                trained = self.directory / 'runs/video' / name
+                original = self.directory / 'runs' / name
+                trained.parent.mkdir(parents=True, exist_ok=True)
+                original.touch()
+                trained.touch()
+                self.assertEqual(video_weights(path), trained)
+                trained.unlink()
+                self.assertEqual(video_weights(path), original)
+                original.unlink()
+                self.assertEqual(video_weights(path), self.directory / 'models' / name)
 
     def test_review_ids(self):
         ids = ReviewIDs()
