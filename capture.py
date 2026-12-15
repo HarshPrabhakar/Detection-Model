@@ -33,6 +33,18 @@ def settings(path=ROOT / 'configs/settings.yaml'):
     return cfg
 
 
+def camera_wait_reason(node):
+    device = Path('/sys/class/video4linux', Path(node).name)
+    try:
+        if device.joinpath('state').read_text().strip() == 'output':
+            name = device.joinpath('name').read_text().strip()
+            return f'{name}: start the video stream in the camera app'
+    except OSError:
+        # Physical cameras may not expose the loopback state attribute.
+        pass
+    return ''
+
+
 def devices():
     for node in sorted(Path('/dev').glob('video[0-9]*')):
         label = Path('/sys/class/video4linux', node.name, 'name')
@@ -127,6 +139,10 @@ class Source(threading.Thread):
             try:
                 if not self.live and not Path(self.path).is_file():
                     raise ValueError('Select a local video or camera')
+                if self.live:
+                    reason = camera_wait_reason(self.path)
+                    if reason:
+                        raise OSError(reason)
                 cap = cv2.VideoCapture(self.path, cv2.CAP_V4L2 if self.live else cv2.CAP_ANY)
                 if not cap.isOpened():
                     raise OSError('Cannot open source. Check connection, permissions or device use')
@@ -176,8 +192,9 @@ class Source(threading.Thread):
                         deadline = max(deadline + 1/self.fps, now)
                         self.stop_event.wait(max(0, deadline-time.monotonic()))
             except Exception as exc:
+                if self.status != f'{exc} · retrying':
+                    logging.warning('%s', exc)
                 self.status = str(exc)
-                logging.warning('%s', self.status)
             finally:
                 self.connected = False
                 self.latest = None

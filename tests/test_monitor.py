@@ -42,6 +42,23 @@ class MonitorTests(unittest.TestCase):
         self.assertIsNone(source.latest)
         self.assertIn('Select',source.status)
 
+    def test_loopback_waits_for_stream(self):
+        source = Source('/dev/video999', dict(self.cfg, retry_seconds=1))
+        camera = MagicMock()
+        camera.get.return_value = 30
+        camera.read.side_effect = lambda: (time.sleep(.005) is None, self.frame)
+        with patch('capture.Path.read_text', side_effect=['output', 'DroidCam', 'capture']), \
+                patch('capture.cv2.VideoCapture', return_value=camera) as opener:
+            source.start()
+            try:
+                self.wait_for(lambda: 'retrying' in source.status)
+                self.assertIn('DroidCam', source.status)
+                opener.assert_not_called()
+                self.wait_for(lambda: source.count > 0)
+            finally:
+                source.stop_event.set()
+                source.join(2)
+
     def test_disconnect_reconnect(self):
         first, second = MagicMock(), MagicMock()
         first.get.return_value = second.get.return_value = 30
