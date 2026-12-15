@@ -44,7 +44,7 @@ To start with your own video, run `.venv/bin/python app.py` and click **Open fil
 
 ## Setup options
 
-- **Model selection** — The app uses `runs/IR.pt` for filenames starting with `IR_` or `Demo_IR_` (case-insensitive) and `runs/V.pt` for other recordings. For a thermal file named `night.mp4`, click **Load .pt** and choose `runs/IR.pt`. Restart without a manual or configured override to resume automatic selection.
+- **Model selection** — Each time you open a recording, the desktop app reloads `runs/video/IR.pt` for files in `Video_IR` or names starting with `IR_` or `Demo_IR_` (case-insensitive). It uses `runs/video/V.pt` otherwise. If the selected file is missing, it checks `runs/` then `models/` for the same filename. The model panel shows the checkpoint, saved epoch when available, and active confidence threshold. For a thermal file named `night.mp4` elsewhere, use **Load .pt** to select the infrared checkpoint. Restart without a manual or configured override to resume automatic selection.
 - **Existing models** — The copy command preserves any models already in `runs/`. Git tracks the originals in `models/` and ignores `runs/`.
 - **Display** — On Ubuntu with X11, install `libxcb-cursor0` if the Qt xcb plugin fails to load. The optional `v4l-utils` package provides detailed camera modes.
 
@@ -261,6 +261,19 @@ flowchart TD
 | Infrared | 283 | 3,098 | 69 | 410 | 13 | 8 of 10 |
 
 The split reserves roughly 20% of the clips per class before filtering. This keeps frames from the same video together. Clips with no decoded boxes or a frame-count mismatch greater than one are skipped. With a one-frame difference the loader aligns from the start and drops the unmatched tail.
+
+### Fine-tune both models from video
+
+Run the first command to check the starting weights and decode the sampled frames without training. The second starts training, first on `Data/Video_V` and then on `Data/Video_IR`.
+
+```bash
+.venv/bin/python train_videos.py --check
+.venv/bin/python train_videos.py --epochs 10 --stride 30
+```
+
+The visible run starts from `runs/V_drone_combined.pt` when available. Otherwise each sensor uses its own checkpoint in `runs/`, falling back to `models/`. The trainer updates the detection head using individual frames from all four classes. It keeps every 30th training frame by default and every 60th validation frame. Smaller training strides increase RAM use because the encoder features are cached.
+
+The best validation macro F1 for each sensor determines which checkpoint is saved to `runs/video/V.pt` and `runs/video/IR.pt`. Select a checkpoint with **Load .pt** in the desktop app. Use a fresh `--output-dir` for each additional run to preserve prior results.
 
 ### Rebuild the checkpoints
 
