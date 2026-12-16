@@ -33,14 +33,28 @@ cp -n models/V.pt models/IR.pt runs/
 **3. Launch the app with a sample video.** Run this from the project folder each time you want to start the app. It uses the virtual environment directly, so you don’t need to activate it, even in a new terminal.
 
 ```bash
-.venv/bin/python app.py --source Data/Video_V/V_DRONE_021.mp4
+.venv/bin/python app.py --source datasets/videos/Video_V/V_DRONE_021.mp4
 ```
 
-When the video opens, check that the model panel shows **V** and **CUDA**. Click **Open file** and choose `Data/Video_IR/IR_HELICOPTER_021.mp4` to try infrared. The panel should switch to **IR**.
+When the video opens, check that the model panel shows **V** and **CUDA**. Click **Open file** and choose `datasets/videos/Video_IR/IR_HELICOPTER_021.mp4` to try infrared. The panel should switch to **IR**.
 
 To start with your own video, run `.venv/bin/python app.py` and click **Open file**.
 
 [Quick start](#quick-start) · [Setup options](#setup-options) · [Desktop controls](#desktop-controls) · [Tracking](#tracking) · [Video export](#video-export) · [Architecture](#architecture) · [Validation](#validation) · [Training](#training) · [Troubleshooting](#troubleshooting)
+
+## Project layout
+
+| Location | Contents |
+|---|---|
+| [datasets/images/yolo](datasets/images/yolo) | Images and matching YOLO labels used for training and validation |
+| [datasets/images/test](datasets/images/test) | Additional **training** images in `img/` and annotations in `xml/`. This folder is included in training and cannot serve as an independent test set. |
+| [datasets/images/voc](datasets/images/voc) | Original XML collection retained for reference. Its images already appear in the YOLO collection. |
+| [datasets/videos](datasets/videos) | `Video_V/` and `Video_IR/` contain MP4 files alongside their MATLAB labels. The spreadsheet and MATLAB example are in the parent folder. |
+| [datasets/audio](datasets/audio) | Original audio clips, excluded from both trainers |
+| [examples](examples) | Demo videos and sample images for playback and tests |
+| [aerial](aerial) and [hda](hda) | Desktop and training components, and the separate command-line inference package |
+| [models](models) and `runs/` | Bundled weights and local training outputs. The desktop app prefers `runs/video/`. |
+| [docs](docs) and [tests](tests) | Reports, screenshots, upstream documentation and automated tests |
 
 ## Setup options
 
@@ -120,7 +134,7 @@ flowchart TD
 
 The tracker can bridge **15 missing source frames**, or half a second at 30 FPS. A detection at frame 10 can still match at frame 26 if frames 11 through 25 were missed. Playback skips count toward the same limit. During a gap, the app draws no speculative box for the missing object.
 
-[tracking.py](tracking.py) estimates velocity from recent matches, limits forward prediction to eight frames and considers the last known position if the object stops. It rejects implausible matches and uses SciPy's linear assignment solver to prevent two detections from taking the same ID. Closely crossing objects, abrupt movement and longer gaps can still break continuity. A backward seek clears active matches. Opening another source or loading a checkpoint starts a new tracker.
+[tracking.py](aerial/tracking.py) estimates velocity from recent matches, limits forward prediction to eight frames and considers the last known position if the object stops. It rejects implausible matches and uses SciPy's linear assignment solver to prevent two detections from taking the same ID. Closely crossing objects, abrupt movement and longer gaps can still break continuity. A backward seek clears active matches. Opening another source or loading a checkpoint starts a new tracker.
 
 ## Video export
 
@@ -129,8 +143,8 @@ Desktop recording prioritizes responsive playback. It writes silent MP4 files un
 For **every decodable frame** of a recording, use the command line. Pick a new output path each time because existing output files are replaced.
 
 ```bash
-.venv/bin/python detector.py predict Data/Video_V/V_DRONE_021.mp4 --weights runs/V.pt --output runs/visible-tracked.mp4
-.venv/bin/python detector.py predict Data/Video_IR/IR_HELICOPTER_021.mp4 --weights runs/IR.pt --output runs/infrared-tracked.mp4
+.venv/bin/python detector.py predict datasets/videos/Video_V/V_DRONE_021.mp4 --weights runs/V.pt --output runs/visible-tracked.mp4
+.venv/bin/python detector.py predict datasets/videos/Video_IR/IR_HELICOPTER_021.mp4 --weights runs/IR.pt --output runs/infrared-tracked.mp4
 ```
 
 - With `--output` alone, the command runs without opening a window.
@@ -192,17 +206,17 @@ The capture thread publishes the most recent frame. The desktop schedules analys
 4. **Remove duplicates.** The decoder applies the score cutoff and non-maximum suppression across classes at 0.30 intersection over union (IoU). IoU is the area shared by two boxes divided by their combined area. Suppression reduces duplicate labels but can hide nearby overlapping objects.
 5. **Display results.** The app converts boxes back to source pixels. File predictions receive IDs, then the overlay renderer looks for label positions that avoid other boxes and labels.
 
-Inference combines adjacent convolution and batch normalization layers and uses channels-last memory layout. The [model comparison](MODEL_RESULTS.md) reports median CPU forward times of 6.9 ms visible and 3.7 ms infrared on the test machine. Video decoding, drawing and display take additional time.
+Inference combines adjacent convolution and batch normalization layers and uses channels-last memory layout. The [model comparison](docs/MODEL_RESULTS.md) reports median CPU forward times of 6.9 ms visible and 3.7 ms infrared on the test machine. Video decoding, drawing and display take additional time.
 
 | Source | Responsibility |
 |---|---|
 | [app.py](app.py) and [live.py](live.py) | Desktop controls, file review, history and launch options |
-| [capture.py](capture.py) | Device enumeration, video reading, recording and settings validation |
-| [analysis_worker.py](analysis_worker.py) | Checkpoint loading, device fallback and frame analysis |
+| [capture.py](aerial/capture.py) | Device enumeration, video reading, recording and settings validation |
+| [analysis_worker.py](aerial/analysis_worker.py) | Checkpoint loading, device fallback and frame analysis |
 | [detector.py](detector.py) | Model, training, prediction and evaluation |
-| [infrared.py](infrared.py) and [overlay.py](overlay.py) | Image conversion and label drawing |
-| [tracking.py](tracking.py) | Short-term motion estimates and one-to-one ID matching |
-| [metrics.py](metrics.py) and [compare.py](compare.py) | Per-class counts, threshold selection and model comparison |
+| [infrared.py](aerial/infrared.py) and [overlay.py](aerial/overlay.py) | Image conversion and label drawing |
+| [tracking.py](aerial/tracking.py) | Short-term motion estimates and one-to-one ID matching |
+| [metrics.py](aerial/metrics.py) and [compare.py](compare.py) | Per-class counts, threshold selection and model comparison |
 
 ## Validation
 
@@ -233,7 +247,7 @@ Run evaluation with the local checkpoints. Each command prints true positives, f
 
 Evaluation samples every 60th validation frame. A match requires the correct class and **IoU of at least 0.50** against the annotation. That threshold is separate from the 0.30 IoU used to suppress duplicate predictions. Only one detection can match each frame's single annotation. Additional predictions count as false positives, including any real objects left unlabeled.
 
-For a side-by-side comparison, run `.venv/bin/python compare.py` with both `V.pt` and `IR.pt` in each of `runs/original/`, `runs/upgraded/` and `runs/merged/`. See [MODEL_RESULTS.md](MODEL_RESULTS.md) for the individual comparisons and [PERFORMANCE.md](PERFORMANCE.md) for the earlier preview benchmark.
+For a side-by-side comparison, run `.venv/bin/python compare.py` with both `V.pt` and `IR.pt` in each of `runs/original/`, `runs/upgraded/` and `runs/merged/`. See [MODEL_RESULTS.md](docs/MODEL_RESULTS.md) for the individual comparisons and [PERFORMANCE.md](docs/PERFORMANCE.md) for the earlier preview benchmark.
 
 ## Training
 
@@ -264,7 +278,7 @@ The split reserves roughly 20% of the clips per class before filtering. This kee
 
 ### Fine-tune both models from video
 
-Run the first command to check the starting weights and decode the sampled frames without training. The second starts training, first on `Data/Video_V` and then on `Data/Video_IR`.
+Run the first command to check the starting weights and decode the sampled frames without training. The second starts training, first on `datasets/videos/Video_V` and then on `datasets/videos/Video_IR`.
 
 ```bash
 .venv/bin/python train_videos.py --check
@@ -327,8 +341,8 @@ The app reads video pixels locally and has no flight control or telemetry interf
 
 The [Svanström drone detection dataset](https://doi.org/10.5281/zenodo.5500576) includes 365 infrared videos, 285 visible videos and 90 audio clips. The dataset description lists 203,328 annotated images across the full video collection. The audio labels are drone, helicopter and background.
 
-- [Video descriptions](Data/Video_dataset_description.xlsx)
-- [MATLAB dataset creation example](Data/Create_a_dataset_from_videos_and_labels.m)
+- [Video descriptions](datasets/videos/Video_dataset_description.xlsx)
+- [MATLAB dataset creation example](datasets/videos/Create_a_dataset_from_videos_and_labels.m)
 - [CC0 1.0 license](LICENSE)
 - [Related research on visual detection](https://www.mdpi.com/2504-446x/6/11/317)
 
@@ -350,7 +364,7 @@ The project reads labels in Python with
 ```python
 from mcos_decoder import load_groundtruth
 
-bboxes = load_groundtruth("Data/Video_IR/IR_DRONE_001_LABELS.mat")
+bboxes = load_groundtruth("datasets/videos/Video_IR/IR_DRONE_001_LABELS.mat")
 # → list[(x, y, w, h) | None] of length n_frames
 # Each entry is the per-frame bbox in pixels, or None when target absent.
 
