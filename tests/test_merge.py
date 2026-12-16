@@ -3,9 +3,9 @@ import numpy as np
 import torch
 
 from detector import CLASSES, Detector, decode, inference_model
-from metrics import counts
-from infrared import render_ir
-from overlay import draw, intersects
+from aerial.metrics import counts
+from aerial.infrared import render_ir
+from aerial.overlay import draw, intersects
 
 
 class MergeTests(unittest.TestCase):

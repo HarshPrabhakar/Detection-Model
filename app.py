@@ -18,10 +18,10 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
     QFileDialog, QFormLayout, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
     QPushButton, QSlider, QSpinBox, QTextEdit, QVBoxLayout, QWidget)
 
-from analysis_worker import Analysis, ReviewIDs
-from capture import ROOT, Recorder, Source, capabilities, devices, free_mb, settings
+from aerial.analysis_worker import Analysis, ReviewIDs
+from aerial.capture import ROOT, Recorder, Source, capabilities, devices, free_mb, settings
 
-from field_theme import STYLE, VideoSurface
+from aerial.field_theme import STYLE, VideoSurface
 
 
 def label(text, name='dim'):

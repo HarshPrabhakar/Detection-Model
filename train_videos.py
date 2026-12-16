@@ -6,8 +6,9 @@ from time import monotonic
 
 import torch
 
-from detector import CLASSES, ROOT, RUN, Detector, samples, train
-from training_display import duration, log
+from aerial.paths import ROOT, RUN, VIDEOS
+from detector import CLASSES, Detector, samples, train
+from aerial.training_display import duration, log
 
 SENSORS = ("V", "IR")
 
@@ -48,7 +49,7 @@ def main():
     torch.set_num_threads(4)
     jobs = []
     for sensor in SENSORS:
-        folder = ROOT / "Data" / f"Video_{sensor}"
+        folder = VIDEOS / f"Video_{sensor}"
         clips = sorted(folder.glob(f"{sensor}_*.mp4"))
         if not clips:
             parser.error(f"No clips in {folder}")

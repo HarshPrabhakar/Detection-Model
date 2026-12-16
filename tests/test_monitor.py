@@ -10,9 +10,9 @@ import cv2
 import numpy as np
 import torch
 
-from analysis_worker import Analysis, ReviewIDs
+from aerial.analysis_worker import Analysis, ReviewIDs
 from app import Console, QApplication, video_weights
-from capture import ROOT, Recorder, Source, settings
+from aerial.capture import ROOT, Recorder, Source, settings
 from detector import Detector
 
 
@@ -47,8 +47,8 @@ class MonitorTests(unittest.TestCase):
         camera = MagicMock()
         camera.get.return_value = 30
         camera.read.side_effect = lambda: (time.sleep(.005) is None, self.frame)
-        with patch('capture.Path.read_text', side_effect=['output', 'DroidCam', 'capture']), \
-                patch('capture.cv2.VideoCapture', return_value=camera) as opener:
+        with patch('aerial.capture.Path.read_text', side_effect=['output', 'DroidCam', 'capture']), \
+                patch('aerial.capture.cv2.VideoCapture', return_value=camera) as opener:
             source.start()
             try:
                 self.wait_for(lambda: 'retrying' in source.status)
@@ -65,7 +65,7 @@ class MonitorTests(unittest.TestCase):
         first.read.return_value = False,None
         second.read.side_effect = lambda: (time.sleep(.005) is None,self.frame)
         source = Source('/dev/video999',dict(self.cfg,retry_seconds=1))
-        with patch('capture.cv2.VideoCapture',side_effect=[first,second]):
+        with patch('aerial.capture.cv2.VideoCapture',side_effect=[first,second]):
             source.start()
             try:
                 self.wait_for(lambda: 'retrying' in source.status)
@@ -82,7 +82,7 @@ class MonitorTests(unittest.TestCase):
         for _ in range(100):
             w.submit(self.frame)
         self.assertEqual(w.drops,92)
-        with patch('capture.free_mb',return_value=1):
+        with patch('aerial.capture.free_mb',return_value=1):
             w.run()
         self.assertTrue(w.error)
         self.assertFalse(w.path.exists())
@@ -130,7 +130,7 @@ class MonitorTests(unittest.TestCase):
         window = Console(self.cfg)
         window.show()
         try:
-            window.start(str(ROOT/'Demo_IR_DRONE_146.mp4'))
+            window.start(str(ROOT/'examples/Demo_IR_DRONE_146.mp4'))
             self.wait_for(lambda: window.last>=3)
             self.assertIsNone(window.model)
             window.pause.click()
@@ -138,7 +138,7 @@ class MonitorTests(unittest.TestCase):
             window.seek()
             self.wait_for(lambda: window.source.latest[2]==37)
             old = window.source
-            window.start(str(ROOT/'Demo_V_DRONE_017.mp4'))
+            window.start(str(ROOT/'examples/Demo_V_DRONE_017.mp4'))
             self.assertFalse(old.is_alive())
             self.wait_for(lambda: window.last>=2)
             window.rec.click()
@@ -160,7 +160,7 @@ class MonitorTests(unittest.TestCase):
         window.show()
         try:
             window.load(path)
-            window.start(str(ROOT/'Demo_IR_DRONE_146.mp4'))
+            window.start(str(ROOT/'examples/Demo_IR_DRONE_146.mp4'))
             self.wait_for(lambda: len(window.history)>1)
             window.annotated.setChecked(True)
             window.rec.click()
@@ -187,7 +187,7 @@ class MonitorTests(unittest.TestCase):
                     {'class':'BIRD','id':4,'score':.875,'frame':index,'box':[2,3,20,30]}]
         try:
             window.model = Fixture()
-            window.start(str(ROOT/'Data/Video_V/V_DRONE_017.mp4'))
+            window.start(str(ROOT/'datasets/videos/Video_V/V_DRONE_017.mp4'))
             self.wait_for(lambda: window.rendered is not None)
             window.pause_seek()
             self.assertIn('87.5%',window.result.text())

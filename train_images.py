@@ -12,11 +12,12 @@ from time import monotonic
 import cv2
 import torch
 
-from training_display import Progress, duration, log, style
-from detector import CLASSES, ROOT, RUN, SIZES, Detector, loss, transform
+from aerial.training_display import Progress, duration, log, style
+from aerial.paths import IMAGES, ROOT, RUN
+from detector import CLASSES, SIZES, Detector, loss, transform
 
-DATA = ROOT / "Drone_images" / "drone_dataset_yolo" / "dataset_txt"
-EXTRA = ROOT / "Drone_images" / "test"
+DATA = IMAGES / "yolo"
+EXTRA = IMAGES / "test"
 DRONE = CLASSES.index("DRONE")
 
 def yolo_boxes(path):

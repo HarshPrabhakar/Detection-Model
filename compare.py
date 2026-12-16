@@ -5,7 +5,7 @@ from itertools import batched
 import torch
 
 from detector import CLASSES, RUN, SIZES, decode, inference_model, samples
-from metrics import THRESHOLDS, accumulate, counts, macro_f1, report, threshold_tables
+from aerial.metrics import THRESHOLDS, accumulate, counts, macro_f1, report, threshold_tables
 
 
 @torch.inference_mode()

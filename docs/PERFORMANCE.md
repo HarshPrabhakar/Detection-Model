@@ -8,7 +8,7 @@ passed. PyTorch reported no CUDA and nvidia-smi could not contact the driver.
 
 ## Preview and recording
 
-A short offscreen Qt run used Data/Video_V/V_DRONE_017.mp4 at 640 × 512,
+A short offscreen Qt run used datasets/videos/Video_V/V_DRONE_017.mp4 at 640 × 512,
 30 FPS with CPU playback, no inference, and a temporary MP4 writer.
 
 | Measurement | Observed |

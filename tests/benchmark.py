@@ -11,7 +11,7 @@ with tempfile.TemporaryDirectory() as folder:
     app.setStyleSheet(STYLE)
     window = Console(dict(settings(), recordings=folder, checkpoint='', source=''))
     window.show()
-    window.start(str(ROOT/'Data/Video_V/V_DRONE_017.mp4'))
+    window.start(str(ROOT/'datasets/videos/Video_V/V_DRONE_017.mp4'))
     source = window.source
     ages, memory = [], []
     last = 0

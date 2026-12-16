@@ -1,7 +1,7 @@
 import unittest
 
 from detector import CLASSES
-from tracking import ReviewIDs
+from aerial.tracking import ReviewIDs
 
 
 def detection(x, label="DRONE"):

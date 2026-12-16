@@ -11,7 +11,7 @@ from pathlib import Path
 import cv2
 import yaml
 
-ROOT = Path(__file__).resolve().parent
+from aerial.paths import ROOT
 
 
 def settings(path=ROOT / 'configs/settings.yaml'):
