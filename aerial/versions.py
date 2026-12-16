@@ -4,15 +4,25 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
-from aerial.paths import ROOT, RUN
+from aerial.paths import ROOT
 
 
-def history(directory):
-    if not directory.is_dir():
-        return []
-    return sorted((p for p in directory.iterdir()
-                   if p.name.startswith("v") and p.name[1:].isdigit() and p.is_dir()),
-                  key=lambda p: int(p.name[1:]), reverse=True)
+def version_dir(root):
+    return root / "models" / "versions"
+
+
+def history(root=ROOT):
+    """Include older installations, preferring models/ for matching numbers."""
+    folders = []
+    seen = set()
+    for directory in (version_dir(root), root / "runs" / "versions"):
+        if not directory.is_dir() or directory.resolve() in seen:
+            continue
+        seen.add(directory.resolve())
+        for path in directory.iterdir():
+            if path.name.startswith("v") and path.name[1:].isdigit() and path.is_dir():
+                folders.append(path)
+    return sorted(folders, key=lambda p: int(p.name[1:]), reverse=True)
 
 
 def latest(sensor, root=ROOT):
@@ -20,7 +30,7 @@ def latest(sensor, root=ROOT):
         raise ValueError(sensor)
     runs = root / "runs"
     name = f"{sensor}.pt"
-    for folder in history(runs / "versions"):
+    for folder in history(root):
         if (folder / "manifest.json").is_file() and (folder / name).is_file():
             return folder / name
     candidates = [runs / "video" / name]
@@ -41,9 +51,10 @@ def check_alias(path):
 
 
 class Version:
-    def __init__(self, kind, sources, settings, directory=RUN / "versions"):
+    def __init__(self, kind, sources, settings, root=ROOT):
+        directory = version_dir(root)
         directory.mkdir(parents=True, exist_ok=True)
-        previous = history(directory)
+        previous = history(root)
         number = int(previous[0].name[1:]) + 1 if previous else 1
         while True:
             self.folder = directory / f"v{number:04d}"
@@ -82,7 +93,7 @@ class Version:
 
 
 if __name__ == "__main__":
-    for folder in history(RUN / "versions"):
+    for folder in history():
         manifest = folder / "manifest.json"
         if not manifest.exists():
             print(folder.name, "incomplete")
