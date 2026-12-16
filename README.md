@@ -22,12 +22,10 @@ git clone --depth 1 https://github.com/saubhagya7dev/Detection-Model.git
 cd Detection-Model
 ```
 
-**2. Create the virtual environment and install dependencies.** On a fresh clone, run all three commands below. `./setup.sh` automatically creates `.venv` in the project folder and installs PyTorch with CUDA 13.2 support and the other dependencies. The next two commands put the models where the app expects them.
+**2. Create the virtual environment and install dependencies.** The setup script creates `.venv` and installs PyTorch with CUDA 13.2 support and the other dependencies. The app reads the bundled checkpoints directly from `models/`.
 
 ```bash
 ./setup.sh
-mkdir -p runs
-cp -n models/V.pt models/IR.pt runs/
 ```
 
 **3. Launch the app with a sample video.** Run this from the project folder each time you want to start the app. It uses the virtual environment directly, so you don’t need to activate it, even in a new terminal.
@@ -53,13 +51,13 @@ To start with your own video, run `.venv/bin/python app.py` and click **Open fil
 | [datasets/audio](datasets/audio) | Original audio clips, excluded from both trainers |
 | [examples](examples) | Demo videos and sample images for playback and tests |
 | [aerial](aerial) and [hda](hda) | Desktop and training components, and the separate command-line inference package |
-| [models](models) and `runs/` | Bundled weights and local training outputs. Training history lives in `runs/versions/`. |
+| [models](models) | Bundled weights in `models/` and trained checkpoints in `models/versions/` |
 | [docs](docs) and [tests](tests) | Reports, screenshots, upstream documentation and automated tests |
 
 ## Setup options
 
 - **Model selection** — When opening a recording the desktop app chooses IR for files in `Video_IR` or names starting with `IR_` or `Demo_IR_` (case-insensitive), and V otherwise. It loads the newest completed version for that sensor, then falls back to earlier local paths or bundled weights. The model panel shows the checkpoint, saved epoch when available, and active confidence threshold. For a thermal file named `night.mp4` elsewhere, use **Load .pt** to select the infrared checkpoint. Restart without a manual or configured override to resume automatic selection.
-- **Existing models** — The copy command preserves any models already in `runs/`. Git tracks the originals in `models/` and ignores `runs/`.
+- **Existing models** — Git tracks the bundled `models/V.pt` and `models/IR.pt`. Training writes to numbered subfolders in `models/versions/` and leaves the bundled files intact.
 - **Display** — On Ubuntu with X11, install `libxcb-cursor0` if the Qt xcb plugin fails to load. The optional `v4l-utils` package provides detailed camera modes.
 
 ![Aerial Monitor reviewing a visible video with drone track 1, its box and score, playback controls and model panel](docs/images/V-review.png)
@@ -140,11 +138,13 @@ The tracker can bridge **15 missing source frames**, or half a second at 30 FPS.
 
 Desktop recording prioritizes responsive playback. It writes silent MP4 files under `recordings/` by default. The recorder queues up to eight frames, can drop frames when full and stops if free space falls below 256 MiB. Pauses, seeking and skipped analysis can change the saved duration.
 
+The examples below use the bundled weights. For a trained model, use the corresponding active path from `.venv/bin/python -m aerial.versions` with `--weights`.
+
 For **every decodable frame** of a recording, use the command line. Pick a new output path each time because existing output files are replaced.
 
 ```bash
-.venv/bin/python detector.py predict datasets/videos/Video_V/V_DRONE_021.mp4 --weights runs/V.pt --output runs/visible-tracked.mp4
-.venv/bin/python detector.py predict datasets/videos/Video_IR/IR_HELICOPTER_021.mp4 --weights runs/IR.pt --output runs/infrared-tracked.mp4
+.venv/bin/python detector.py predict datasets/videos/Video_V/V_DRONE_021.mp4 --weights models/V.pt --output runs/visible-tracked.mp4
+.venv/bin/python detector.py predict datasets/videos/Video_IR/IR_HELICOPTER_021.mp4 --weights models/IR.pt --output runs/infrared-tracked.mp4
 ```
 
 - With `--output` alone, the command runs without opening a window.
@@ -238,11 +238,11 @@ Both earlier projects shared an encoder and architecture but had different learn
 
 **Where the model struggles.** Visible drone recall fell from 86.2% to 73.4% compared with the original model. Infrared birds still generate more false detections than true positives. The same validation clips helped select the checkpoints and thresholds, so performance on unfamiliar footage may be lower.
 
-Run evaluation with the local checkpoints. Each command prints true positives, false positives, false negatives, precision, recall and F1 by class and overall.
+These commands evaluate the bundled checkpoints. To evaluate a trained version, replace the path with its checkpoint, for example `models/versions/v0006/V.pt` if available. Each command prints true positives, false positives, false negatives, precision, recall and F1 by class and overall.
 
 ```bash
-.venv/bin/python detector.py evaluate --weights runs/V.pt
-.venv/bin/python detector.py evaluate --weights runs/IR.pt
+.venv/bin/python detector.py evaluate --weights models/V.pt
+.venv/bin/python detector.py evaluate --weights models/IR.pt
 ```
 
 Evaluation samples every 60th validation frame. A match requires the correct class and **IoU of at least 0.50** against the annotation. That threshold is separate from the 0.30 IoU used to suppress duplicate predictions. Only one detection can match each frame's single annotation. Additional predictions count as false positives, including any real objects left unlabeled.
@@ -278,7 +278,7 @@ The split reserves roughly 20% of the clips per class before filtering. This kee
 
 ### Model versions
 
-Run `.venv/bin/python -m aerial.versions` to see the local history and active paths. Each training command reserves one numbered folder under `runs/versions/`, such as `v0007/`. A completed folder contains:
+Run `.venv/bin/python -m aerial.versions` to see the local history and active paths. Each training command reserves one numbered folder under `models/versions/`, such as `v0007/`. A completed folder contains:
 
 - `V.pt` for visible training, `IR.pt` for infrared training, or both for a combined video run.
 - `manifest.json` with the source checkpoint for each sensor, timestamp, settings, selected epoch, threshold and validation metric when available. Imported checkpoints only have the metadata available at import.
@@ -287,7 +287,9 @@ The image trainer (`.venv/bin/python train_images.py`) starts from the newest co
 
 The desktop app and `./run` use the highest completed version number for the requested sensor and its saved threshold. An image run leaves the infrared selection unchanged. Incomplete runs have no manifest and are skipped. A new version can score lower than an earlier version. Compare checkpoints on the same validation set before deciding which to use.
 
-Git ignores `runs/`. Back up `runs/versions/` to keep the history. Legacy links point to specific versions and do not follow future runs. Optional output paths (`train_images.py --output`, `train_videos.py --output-dir`, and `detector.py train --weights`) create links to the new version. Omit them for repeated training.
+Git ignores `models/versions/` and `runs/`. Back up `models/versions/` to keep local training history. Older installations can still read `runs/versions/`. New runs continue the numbering in `models/versions/`. If `runs/versions/` is a compatibility link, it points to the same files.
+
+Legacy checkpoint links point to specific versions and do not follow future runs. Optional output paths (`train_images.py --output`, `train_videos.py --output-dir`, and `detector.py train --weights`) create links to the new version. Omit them for repeated training.
 
 ### Fine-tune both models from video
 
@@ -312,17 +314,15 @@ curl -fsSL https://download.pytorch.org/models/mobilenet_v2-7ebf99e0.pth -o runs
 echo '7ebf99e03e254b273379b23edca7ec0da9f48273b23a332b93c1c99d49e86e8f  runs/mobilenet.pth' | sha256sum -c -
 ```
 
-Use `--fresh` to initialize a new detection head. Each completed run becomes the default for its sensor. Choose another directory if `runs/candidate/` already contains a run you want to keep.
+Use `--fresh` to initialize a new detection head. Each completed run becomes the default for its sensor.
 
 ```bash
-mkdir -p runs/candidate
-.venv/bin/python detector.py train V --fresh --epochs 10 --stride 30 --weights runs/candidate/V.pt
-.venv/bin/python detector.py train IR --fresh --epochs 10 --stride 30 --weights runs/candidate/IR.pt
-.venv/bin/python detector.py evaluate --weights runs/candidate/V.pt
-.venv/bin/python detector.py evaluate --weights runs/candidate/IR.pt
+.venv/bin/python detector.py train V --fresh --epochs 10 --stride 30
+.venv/bin/python detector.py train IR --fresh --epochs 10 --stride 30
+.venv/bin/python -m aerial.versions
 ```
 
-Use **Load .pt** to review each candidate.
+Use **Load .pt** to review any saved version in `models/versions/`.
 
 - **Sampling.** A smaller `--stride` selects more training frames and increases memory use. Validation stays at every 60th frame. Use `--limit` for a small trial with a cap on clips per class in each split.
 - **Optimization.** The frozen encoder's features are cached in RAM at half precision. AdamW updates the detection head with a cosine learning rate schedule. Training combines box regression, objectness and class loss with label smoothing.
