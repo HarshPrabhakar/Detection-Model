@@ -5,7 +5,7 @@ import unittest
 
 import torch
 
-from aerial.versions import Version, latest
+from aerial.versions import Version, history, latest
 
 
 class VersionTests(unittest.TestCase):
@@ -13,11 +13,29 @@ class VersionTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        self.directory = self.root / "runs/versions"
+        self.directory = self.root / "models/versions"
 
     def reserve(self, *sensors):
         return Version("test", {s: latest(s, self.root) for s in sensors},
-                       {"epochs": 2}, self.directory)
+                       {"epochs": 2}, root=self.root)
+
+    def test_upgrade_keeps_numbering_and_sensor_fallback(self):
+        legacy = self.root / "runs/versions/v0006"
+        legacy.mkdir(parents=True)
+        (legacy / "IR.pt").touch()
+        (legacy / "manifest.json").write_text("{}")
+        image = self.reserve("V")
+        self.assertEqual(image.folder, self.directory / "v0007")
+        self.save(image, "V")
+        image.publish()
+        self.assertEqual(latest("IR", self.root), legacy / "IR.pt")
+        self.assertEqual(latest("V", self.root), image.path("V"))
+
+    def test_compatibility_link_does_not_duplicate_history(self):
+        image = self.reserve("V")
+        (self.root / "runs").mkdir()
+        (self.root / "runs/versions").symlink_to(self.directory)
+        self.assertEqual(history(self.root), [image.folder])
 
     def save(self, version, sensor):
         torch.save(dict(sensor=sensor, state={"weight": torch.ones(1)}, epoch=2,
