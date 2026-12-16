@@ -2,7 +2,6 @@
 import argparse
 import importlib
 import random
-import sys
 import warnings
 from pathlib import Path
 
@@ -13,16 +12,12 @@ from torch.nn import functional as F
 from torchvision.models import mobilenet_v2
 from torchvision.ops import batched_nms, box_convert, nms
 
-ROOT = Path(__file__).resolve().parent
-# Allow sibling modules to be imported when running this script outside the project directory.
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-from metrics import THRESHOLDS, accumulate, counts, macro_f1, report, threshold_tables
-from infrared import render_ir
-from overlay import draw
+from aerial.paths import ROOT, RUN, VIDEOS
+from aerial.metrics import THRESHOLDS, accumulate, counts, macro_f1, report, threshold_tables
+from aerial.infrared import render_ir
+from aerial.overlay import draw
 
 load_groundtruth = importlib.import_module("mcos_decoder").load_groundtruth
-RUN = ROOT / "runs"
 CLASSES = ("AIRPLANE", "BIRD", "DRONE", "HELICOPTER")
 SIZES = {"IR": 256, "V": 416}
 ANCHORS = torch.tensor([[.035,.035], [.09,.065], [.2,.15], [.4,.3]])
@@ -59,7 +54,7 @@ def transform(frame, size):
 
 
 def samples(sensor, limit, stride, validation=False):
-    folder = ROOT / "Data" / ("Video_" + sensor)
+    folder = VIDEOS / ("Video_" + sensor)
     for cls, name in enumerate(CLASSES):
         paths = sorted(folder.glob(f"{sensor}_{name}_*.mp4"))
         random.Random(42).shuffle(paths)
@@ -189,7 +184,7 @@ def detect(model, frame, sensor, threshold, tracker=None, index=0):
 
 def train(args, device, *, model=None, lr=.001):
     from itertools import batched
-    from training_display import Progress, log
+    from aerial.training_display import Progress, log
     if model is None:
         model = Detector(pretrained=True)
     model.to(device)
@@ -266,7 +261,7 @@ def predict(args, device):
         pygame.display.init()
         clock = pygame.time.Clock()
         screen = None
-    from tracking import ReviewIDs
+    from aerial.tracking import ReviewIDs
     tracker = ReviewIDs()
     cap = cv2.VideoCapture(str(args.video))
     fps = cap.get(cv2.CAP_PROP_FPS)

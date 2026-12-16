@@ -1,9 +1,9 @@
 """Optional inference. Import torch only when a checkpoint is requested."""
 from pathlib import Path
 
-from overlay import draw
-from infrared import render_ir
-from tracking import ReviewIDs
+from aerial.overlay import draw
+from aerial.infrared import render_ir
+from aerial.tracking import ReviewIDs
 
 
 class Analysis:
