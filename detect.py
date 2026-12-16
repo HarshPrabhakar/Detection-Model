@@ -124,13 +124,13 @@ if __name__ == "__main__":
     parser.add_argument("--device", choices=["auto", "cuda", "cpu"], default="auto",
                         help="Prefer CUDA automatically, or require a specific device")
     parser.add_argument("--sensor", choices=["V", "IR"], default="V")
-    parser.add_argument("--threshold", type=float, default=.3)
+    parser.add_argument("--threshold", type=float)
     parser.add_argument("--show", action="store_true", help="Preview even when saving")
     parser.add_argument("--output", type=Path, help="New image or MP4 path")
     parser.add_argument("--jsonl", type=Path, help="New per-frame .jsonl report")
     parser.add_argument("--limit", type=int, help="Stop after N frames")
     args = parser.parse_args()
-    if not 0 <= args.threshold <= 1 or (args.limit is not None and args.limit < 1):
+    if (args.threshold is not None and not 0 <= args.threshold <= 1) or (args.limit is not None and args.limit < 1):
         parser.error("Threshold must be in [0,1] and limit must be positive")
     try:
         run(args)

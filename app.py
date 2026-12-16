@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog,
     QFileDialog, QFormLayout, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
     QPushButton, QSlider, QSpinBox, QTextEdit, QVBoxLayout, QWidget)
 
+from aerial.versions import latest
 from aerial.analysis_worker import Analysis, ReviewIDs
 from aerial.capture import ROOT, Recorder, Source, capabilities, devices, free_mb, settings
 
@@ -67,11 +68,7 @@ def video_weights(path):
     path = Path(path)
     infrared = (path.stem.upper().startswith(('IR_', 'DEMO_IR_'))
                 or path.parent.name.upper() == 'VIDEO_IR')
-    name = 'IR.pt' if infrared else 'V.pt'
-    for folder in (ROOT / 'runs/video', ROOT / 'runs'):
-        if (folder / name).is_file():
-            return folder / name
-    return ROOT / 'models' / name
+    return latest('IR' if infrared else 'V', ROOT)
 
 
 class Console(QMainWindow):

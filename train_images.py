@@ -13,7 +13,8 @@ import cv2
 import torch
 
 from aerial.training_display import Progress, duration, log, style
-from aerial.paths import IMAGES, ROOT, RUN
+from aerial.paths import IMAGES
+from aerial.versions import Version, check_alias, latest
 from detector import CLASSES, SIZES, Detector, loss, transform
 
 DATA = IMAGES / "yolo"
@@ -134,18 +135,15 @@ def run_epoch(model, records, batch_size, device, optimizer=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, default=DATA)
-    parser.add_argument("--weights", type=Path, default=(
-        RUN / "V.pt" if (RUN / "V.pt").is_file() else ROOT / "models/V.pt"))
-    parser.add_argument("--output", type=Path, default=RUN / "V_drone_combined.pt")
+    parser.add_argument("--weights", type=Path, default=latest("V"))
+    parser.add_argument("--output", type=Path, help="Optional link to the numbered checkpoint")
     parser.add_argument("--epochs", type=int, default=10)
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--lr", type=float, default=0.0001)
     args = parser.parse_args()
     if min(args.epochs, args.batch_size) < 1 or not 0 < args.lr < math.inf:
         parser.error("Epochs, batch size and learning rate must be positive and finite")
-    if args.output.exists() or args.output.is_symlink():
-        parser.error("Choose a new --output path to preserve existing checkpoints")
-    args.output.parent.mkdir(parents=True, exist_ok=True)
+    check_alias(args.output)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     started = monotonic()
     print(style("\n  AERIAL MONITOR  /  Visible drone training", "1;36"))
@@ -165,6 +163,10 @@ def main():
     log(f"{hardware}  |  {len(training):,} train  |  {len(validation):,} validation")
     log(f"{args.epochs} epochs  |  Batch size {args.batch_size}  |  Learning rate {args.lr:g}")
     log(f"Starting weights  {args.weights}")
+    version = Version("images", {"V": args.weights}, dict(
+        epochs=args.epochs, batch_size=args.batch_size, lr=args.lr, data=args.data,
+        extra=extra, train_count=len(training), validation_count=len(validation), seed=42))
+    output = version.path("V")
     best = math.inf
     best_epoch = 0
     loop_start = monotonic()
@@ -178,12 +180,12 @@ def main():
         if val_loss < best:
             best = val_loss
             best_epoch = epoch
-            temp = args.output.with_suffix(".pt.tmp")
+            temp = output.with_suffix(".pt.tmp")
             with temp.open("xb") as stream:
                 torch.save(dict(sensor="V", state=model.state_dict(), epoch=epoch,
                                 threshold=checkpoint.get("threshold", .3),
                                 validation_loss=best), stream)
-            temp.replace(args.output)
+            temp.replace(output)
             log(f"New best  |  Validation loss {best:.4f}  |  Checkpoint saved", "1;32")
         now = monotonic()
         remaining = (now - loop_start) / epoch * (args.epochs - epoch)
@@ -192,9 +194,10 @@ def main():
             summary += f"  |  Run ETA {duration(remaining)}"
         log(summary)
     print()
+    version.publish({"V": args.output})
     log(f"Training complete  |  Total time {duration(monotonic()-started)}", "1;32")
     log(f"Best epoch {best_epoch}/{args.epochs}  |  Validation loss {best:.4f}")
-    log(f"Saved model  {args.output}")
+    log(f"Saved model  {output}")
 
 
 if __name__ == "__main__":

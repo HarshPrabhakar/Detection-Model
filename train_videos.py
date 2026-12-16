@@ -6,18 +6,12 @@ from time import monotonic
 
 import torch
 
-from aerial.paths import ROOT, RUN, VIDEOS
+from aerial.paths import VIDEOS
+from aerial.versions import Version, check_alias, latest
 from detector import CLASSES, Detector, samples, train
 from aerial.training_display import duration, log
 
 SENSORS = ("V", "IR")
-
-
-def starting_weights(sensor):
-    candidates = [RUN / f"{sensor}.pt", ROOT / "models" / f"{sensor}.pt"]
-    if sensor == "V":
-        candidates.insert(0, RUN / "V_drone_combined.pt")
-    return next((path for path in candidates if path.is_file()), candidates[-1])
 
 
 def check_frames(sensor, stride):
@@ -41,13 +35,14 @@ def main():
                         help="Verify checkpoints and sampled frames without training or writing files")
     parser.add_argument("--epochs", type=int, default=10, help="Epochs per sensor")
     parser.add_argument("--stride", type=int, default=30, help="Sample every Nth training frame")
-    parser.add_argument("--output-dir", type=Path, default=RUN / "video")
+    parser.add_argument("--output-dir", type=Path, help="Optional directory for links to the numbered checkpoints")
     args = parser.parse_args()
     if min(args.stride, args.epochs) < 1:
         parser.error("Epochs and stride must be positive")
     started = monotonic()
     torch.set_num_threads(4)
     jobs = []
+    sources, aliases = {}, {}
     for sensor in SENSORS:
         folder = VIDEOS / f"Video_{sensor}"
         clips = sorted(folder.glob(f"{sensor}_*.mp4"))
@@ -56,26 +51,28 @@ def main():
         for clip in clips:
             if not clip.with_name(clip.stem + "_LABELS.mat").is_file():
                 parser.error(f"Missing annotations for {clip}")
-        source = starting_weights(sensor)
-        output = args.output_dir / f"{sensor}.pt"
-        if not args.check and (output.exists() or output.is_symlink()):
-            parser.error(f"{output} already exists. Choose a new --output-dir.")
+        source = sources[sensor] = latest(sensor)
+        if args.output_dir and not args.check:
+            aliases[sensor] = args.output_dir / f"{sensor}.pt"
+            check_alias(aliases[sensor])
         checkpoint = torch.load(source, map_location="cpu", weights_only=True)
         if checkpoint["sensor"] != sensor:
             parser.error(f"Expected {sensor} weights in {source}")
         model = Detector()
         model.load_state_dict(checkpoint["state"])
         log(f"{folder}  |  {len(clips)} clips  |  {source}", "1;36")
-        jobs.append((sensor, model, output))
+        jobs.append((sensor, model))
 
     if not args.check:
-        args.output_dir.mkdir(parents=True, exist_ok=True)
+        version = Version("videos", sources, dict(epochs=args.epochs, stride=args.stride,
+                                                   lr=.0001, batch_size=16, seed=42))
         device = "cuda" if torch.cuda.is_available() else "cpu"
-    for sensor, model, output in jobs:
+    for sensor, model in jobs:
         if args.check:
             log(f"Checking {sensor} frames and labels")
             check_frames(sensor, args.stride)
             continue
+        output = version.path(sensor)
         random.seed(42)
         torch.manual_seed(42)
         log(f"Fine-tuning {sensor} on {device}  |  {output}", "1;36")
@@ -83,6 +80,8 @@ def main():
                                     stride=args.stride, epochs=args.epochs)
         train(config, device, model=model, lr=.0001)
         model.cpu()
+    if not args.check:
+        version.publish(aliases)
     action = "Checks complete" if args.check else "Training complete"
     log(f"{action}  |  {duration(monotonic()-started)}", "1;32")
 
