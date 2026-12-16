@@ -1,5 +1,5 @@
 """Inference for the bundled YOLOv2-style MobileNetV2 checkpoints."""
-from pathlib import Path
+from aerial.versions import latest
 import cv2
 from .overlay import draw
 import torch
@@ -7,7 +7,6 @@ from torch import nn
 from torchvision.models import mobilenet_v2
 from torchvision.ops import batched_nms, box_convert
 
-MODELS = Path(__file__).resolve().parents[1] / "models"
 CLASSES = ("AIRPLANE", "BIRD", "DRONE", "HELICOPTER")
 SIZES = {"IR": 256, "V": 416}
 ANCHORS = torch.tensor([[.035,.035], [.09,.065], [.2,.15], [.4,.3]])
@@ -55,19 +54,19 @@ def decode(p, threshold):
 
 
 class Predictor:
-    def __init__(self, sensor="V", threshold=.3, device="auto"):
+    def __init__(self, sensor="V", threshold=None, device="auto"):
         if device == "auto":
             device = "cuda" if torch.cuda.is_available() else "cpu"
         if device == "cuda" and not torch.cuda.is_available():
             raise RuntimeError("CUDA unavailable. Check the NVIDIA driver and PyTorch build.")
         self.device = torch.device(device)
-        checkpoint = torch.load(MODELS / f"{sensor}.pt", map_location="cpu", weights_only=True)
+        checkpoint = torch.load(latest(sensor), map_location="cpu", weights_only=True)
         if checkpoint["sensor"] != sensor:
             raise ValueError("Checkpoint sensor mismatch")
         self.model = Detector()
         self.model.load_state_dict(checkpoint["state"])
         self.model.to(self.device).eval()
-        self.threshold = threshold
+        self.threshold = checkpoint.get("threshold", .3) if threshold is None else threshold
         self.size = SIZES[sensor]
 
     @torch.inference_mode()
