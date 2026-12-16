@@ -241,7 +241,7 @@ def train(args, device, *, model=None, lr=.001):
             temp = args.weights.with_name(args.weights.name + ".tmp")
             with temp.open("xb") as stream:
                 torch.save(dict(sensor=args.sensor, state=model.state_dict(),
-                                threshold=threshold, epoch=epoch+1), stream)
+                                threshold=threshold, epoch=epoch+1, macro_f1=macro), stream)
             temp.replace(args.weights)
             log(f"Saved best model  {args.weights}", "1;32")
 
@@ -332,7 +332,9 @@ if __name__ == "__main__":
     prediction.add_argument("--threshold",type=float)
     evaluation = commands.add_parser("evaluate")
     evaluation.add_argument("--threshold",type=float)
-    for command in (training,prediction,evaluation):
+    training.add_argument("--weights", type=Path, help="Optional output link for this version")
+    training.add_argument("--fresh", action="store_true", help="Rebuild the head from the pretrained encoder")
+    for command in (prediction,evaluation):
         command.add_argument("--weights",type=Path,required=True)
     args = parser.parse_args()
     random.seed(42)
@@ -343,6 +345,22 @@ if __name__ == "__main__":
     if args.action == "train":
         if min(args.stride,args.epochs,args.limit or 1)<1 or args.limit == 0:
             parser.error("Training arguments must be positive")
-        train(args,device)
+        from aerial.versions import Version, check_alias, latest
+        alias = args.weights
+        check_alias(alias)
+        source = RUN / "mobilenet.pth" if args.fresh else latest(args.sensor)
+        model = Detector(pretrained=args.fresh)
+        if not args.fresh:
+            checkpoint = torch.load(source, map_location="cpu", weights_only=True)
+            if checkpoint["sensor"] != args.sensor:
+                parser.error(f"Wrong sensor in {source}")
+            model.load_state_dict(checkpoint["state"])
+        lr = .001 if args.fresh else .0001
+        version = Version("video", {args.sensor: source}, dict(
+            epochs=args.epochs, stride=args.stride, limit=args.limit, fresh=args.fresh,
+            lr=lr, batch_size=16, seed=42))
+        args.weights = version.path(args.sensor)
+        train(args, device, model=model, lr=lr)
+        version.publish({args.sensor: alias})
     else:
         predict(args,device)
